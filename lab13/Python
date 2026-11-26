@@ -1,0 +1,49 @@
+shopping_list = []
+
+
+def add_item(name):
+    name = name.strip()
+    if not name:
+        print("Название не может быть пустым.")
+    elif name.lower() in (item.lower() for item in shopping_list):
+        print(f"«{name}» уже есть в списке.")
+    else:
+        shopping_list.append(name)
+        print(f"«{name}» добавлен.")
+
+
+def remove_item(name):
+    for item in shopping_list:
+        if item.lower() == name.strip().lower():
+            shopping_list.remove(item)
+            print(f"«{item}» удалён.")
+            return
+    print(f"Товара «{name}» нет в списке.")
+
+
+def show_items():
+    if not shopping_list:
+        print("Список пуст.")
+        return
+    for i, item in enumerate(shopping_list, 1):
+        print(f"{i}. {item}")
+
+
+def main():
+    while True:
+        print("\n1 - Добавить  2 - Удалить  3 - Показать  0 - Выход")
+        choice = input("Выбор: ").strip()
+        if choice == "1":
+            add_item(input("Название товара: "))
+        elif choice == "2":
+            remove_item(input("Название товара: "))
+        elif choice == "3":
+            show_items()
+        elif choice == "0":
+            break
+        else:
+            print("Неверный пункт меню.")
+
+
+if __name__ == "__main__":
+    main()
