@@ -1,0 +1,235 @@
+STATUS_AVAILABLE = "available"
+STATUS_ISSUED = "issued"
+
+
+def new_state():
+    return {"equipment": [], "loans": [], "history": []}
+
+
+def clean(value, field):
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"Поле «{field}» не может быть пустым")
+    return value.strip()
+
+
+def add_equipment(state, inv, name):
+    inv = clean(inv, "инвентарный номер")
+    name = clean(name, "название")
+    if any(e["inv"].lower() == inv.lower() for e in state["equipment"]):
+        raise ValueError("Оборудование с таким номером уже существует")
+    item = {"inv": inv, "name": name, "status": STATUS_AVAILABLE}
+    state["equipment"].append(item)
+    return item
+
+
+def find_equipment(state, inv):
+    key = clean(inv, "инвентарный номер").lower()
+    for item in state["equipment"]:
+        if item["inv"].lower() == key:
+            return item
+    raise ValueError("Оборудование не найдено")
+
+
+def is_available(state, inv):
+    return find_equipment(state, inv)["status"] == STATUS_AVAILABLE
+
+
+def search_equipment(state, query):
+    query = clean(query, "запрос").lower()
+    return [e for e in state["equipment"] if query in e["name"].lower() or query in e["inv"].lower()]
+
+
+def list_equipment(state, status=None):
+    if status is not None and status not in (STATUS_AVAILABLE, STATUS_ISSUED):
+        raise ValueError("Неизвестный статус")
+    return [e for e in state["equipment"] if status is None or e["status"] == status]from datetime import datetime
+
+from inventory import STATUS_AVAILABLE, STATUS_ISSUED, clean, find_equipment
+
+
+def _now():
+    return datetime.now().isoformat(timespec="seconds")
+
+
+def _log(state, op, inv, person, when):
+    state["history"].append({"op": op, "inv": inv, "person": person, "at": when})
+
+
+def _open_loan(state, inv):
+    for loan in state["loans"]:
+        if loan["inv"] == inv and loan["returned_at"] is None:
+            return loan
+    return None
+
+
+def issue_equipment(state, inv, person, when=None):
+    person = clean(person, "сотрудник")
+    item = find_equipment(state, inv)
+    if item["status"] != STATUS_AVAILABLE:
+        raise ValueError("Оборудование уже выдано")
+    when = when or _now()
+    loan = {"inv": item["inv"], "person": person, "issued_at": when, "returned_at": None}
+    state["loans"].append(loan)
+    item["status"] = STATUS_ISSUED
+    _log(state, "issue", item["inv"], person, when)
+    return loan
+
+
+def return_equipment(state, inv, when=None):
+    item = find_equipment(state, inv)
+    if item["status"] != STATUS_ISSUED:
+        raise ValueError("Оборудование не было выдано")
+    loan = _open_loan(state, item["inv"])
+    if loan is None:
+        raise ValueError("Не найдена открытая выдача: данные несогласованы")
+    when = when or _now()
+    loan["returned_at"] = when
+    item["status"] = STATUS_AVAILABLE
+    _log(state, "return", item["inv"], loan["person"], when)
+    return loan
+
+
+def active_loans(state):
+    return [loan for loan in state["loans"] if loan["returned_at"] is None]
+
+
+def get_history(state, inv=None):
+    if inv is None:
+        return list(state["history"])
+    key = find_equipment(state, inv)["inv"]
+    return [h for h in state["history"] if h["inv"] == key]
+
+
+def check_consistency(state):
+    keys = ("equipment", "loans", "history")
+    if not isinstance(state, dict) or any(not isinstance(state.get(k), list) for k in keys):
+        return ["Неверная структура данных"]
+    problems = []
+    numbers = [e.get("inv", "").lower() for e in state["equipment"]]
+    if len(numbers) != len(set(numbers)):
+        problems.append("Повторяющиеся инвентарные номера")
+    known = set(numbers)
+    open_count = {}
+    for loan in state["loans"]:
+        inv = loan.get("inv", "")
+        if inv.lower() not in known:
+            problems.append(f"Выдача ссылается на неизвестное оборудование: {inv}")
+        if loan.get("returned_at") is None:
+            open_count[inv] = open_count.get(inv, 0) + 1
+    for inv, count in open_count.items():
+        if count > 1:
+            problems.append(f"Несколько открытых выдач для {inv}")
+    for item in state["equipment"]:
+        issued = item.get("status") == STATUS_ISSUED
+        has_open = item.get("inv") in open_count
+        if issued and not has_open:
+            problems.append(f"{item['inv']}: статус «выдано», но открытой выдачи нет")
+        if not issued and has_open:
+            problems.append(f"{item['inv']}: есть открытая выдача, но статус «доступно»")
+    return problemsimport json
+import os
+
+from inventory import new_state
+from loans import check_consistency
+
+
+def save_state(path, state):
+    problems = check_consistency(state)
+    if problems:
+        raise ValueError("Нельзя сохранить несогласованные данные: " + "; ".join(problems))
+    temp_path = path + ".tmp"
+    with open(temp_path, "w", encoding="utf-8") as file:
+        json.dump(state, file, ensure_ascii=False, indent=2)
+    os.replace(temp_path, path)
+
+
+def load_state(path):
+    if not os.path.exists(path):
+        return new_state()
+    try:
+        with open(path, encoding="utf-8") as file:
+            data = json.load(file)
+    except json.JSONDecodeError:
+        raise ValueError("Файл данных повреждён")
+    problems = check_consistency(data)
+    if problems:
+        raise ValueError("Файл содержит несогласованные данные: " + "; ".join(problems))
+    return dataimport os
+
+from inventory import add_equipment, list_equipment, search_equipment
+from loans import active_loans, get_history, issue_equipment, return_equipment
+from storage import load_state, save_state
+
+DATA_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data.json")
+
+MENU = """
+=== Учёт оборудования ===
+1. Добавить оборудование
+2. Список оборудования
+3. Поиск
+4. Выдать
+5. Принять обратно
+6. Активные выдачи
+7. История операций
+0. Выход"""
+
+STATUS_TEXT = {"available": "доступно", "issued": "выдано"}
+
+
+def show_items(items):
+    if not items:
+        print("Ничего не найдено")
+    for item in items:
+        print(f"{item['inv']} | {item['name']} | {STATUS_TEXT[item['status']]}")
+
+
+def main():
+    try:
+        state = load_state(DATA_FILE)
+    except ValueError as error:
+        print(f"Ошибка загрузки данных: {error}")
+        return
+    while True:
+        print(MENU)
+        choice = input("Выбор: ").strip()
+        try:
+            if choice == "1":
+                item = add_equipment(state, input("Инв. номер: "), input("Название: "))
+                save_state(DATA_FILE, state)
+                print(f"Добавлено: {item['inv']}")
+            elif choice == "2":
+                show_items(list_equipment(state))
+            elif choice == "3":
+                show_items(search_equipment(state, input("Запрос: ")))
+            elif choice == "4":
+                loan = issue_equipment(state, input("Инв. номер: "), input("Кому выдать: "))
+                save_state(DATA_FILE, state)
+                print(f"Выдано: {loan['inv']} → {loan['person']}")
+            elif choice == "5":
+                loan = return_equipment(state, input("Инв. номер: "))
+                save_state(DATA_FILE, state)
+                print(f"Принято: {loan['inv']} от {loan['person']}")
+            elif choice == "6":
+                loans = active_loans(state)
+                for loan in loans:
+                    print(f"{loan['inv']} → {loan['person']} с {loan['issued_at']}")
+                if not loans:
+                    print("Активных выдач нет")
+            elif choice == "7":
+                inv = input("Инв. номер (Enter — все): ").strip() or None
+                history = get_history(state, inv)
+                for h in history:
+                    print(f"{h['at']} | {h['op']} | {h['inv']} | {h['person']}")
+                if not history:
+                    print("История пуста")
+            elif choice == "0":
+                print("До свидания!")
+                break
+            else:
+                print("Выберите пункт из меню")
+        except ValueError as error:
+            print(f"Ошибка: {error}")
+
+
+if __name__ == "__main__":
+    main()
