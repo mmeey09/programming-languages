@@ -1,0 +1,84 @@
+from datetime import date
+
+
+def _check_text(value, field):
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"Поле «{field}» не может быть пустым")
+    return value.strip()
+
+
+def validate_year(year):
+    current = date.today().year
+    if isinstance(year, bool) or not isinstance(year, int):
+        raise ValueError("Год должен быть целым числом")
+    if not 1 <= year <= current:
+        raise ValueError(f"Год должен быть в диапазоне 1–{current}")
+    return year
+
+
+def add_book(catalog, title, author, year):
+    title = _check_text(title, "название")
+    author = _check_text(author, "автор")
+    year = validate_year(year)
+    for book in catalog:
+        if book["title"].lower() == title.lower() and book["author"].lower() == author.lower():
+            raise ValueError("Такая книга уже есть в каталоге")
+    book_id = max((b["id"] for b in catalog), default=0) + 1
+    book = {"id": book_id, "title": title, "author": author, "year": year}
+    catalog.append(book)
+    return book
+
+
+def find_by_title(catalog, query):
+    query = _check_text(query, "запрос").lower()
+    return [b for b in catalog if query in b["title"].lower()]
+
+
+def format_books(books):
+    if not books:
+        return "Список пуст"
+    return "\n".join(f'{b["id"]}. {b["title"]} — {b["author"]}, {b["year"]}' for b in books)
+  from logic import add_book, find_by_title, format_books
+
+MENU = """
+=== Каталог книг ===
+1. Добавить книгу
+2. Найти по названию
+3. Показать все книги
+0. Выход"""
+
+
+def read_year():
+    raw = input("Год издания: ").strip()
+    try:
+        return int(raw)
+    except ValueError:
+        raise ValueError("Год должен быть целым числом")
+
+
+def main():
+    catalog = []
+    while True:
+        print(MENU)
+        choice = input("Выбор: ").strip()
+        try:
+            if choice == "1":
+                title = input("Название: ")
+                author = input("Автор: ")
+                book = add_book(catalog, title, author, read_year())
+                print(f"Добавлено: {book['title']} (id={book['id']})")
+            elif choice == "2":
+                print(format_books(find_by_title(catalog, input("Название или часть названия: "))))
+            elif choice == "3":
+                print(format_books(catalog))
+            elif choice == "0":
+                print("До свидания!")
+                break
+            else:
+                print("Выберите пункт из меню")
+        except ValueError as error:
+            print(f"Ошибка: {error}")
+
+
+if __name__ == "__main__":
+    main()
