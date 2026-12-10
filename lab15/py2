@@ -1,0 +1,190 @@
+import json
+import os
+from copy import deepcopy
+
+DEFAULT_QUESTIONS = [
+    {"text": "Какой тип данных у значения 3.14 в Python?",
+     "options": ["int", "float", "str", "bool"], "answer": 1},
+    {"text": "Какая функция возвращает длину списка?",
+     "options": ["size()", "count()", "len()", "length()"], "answer": 2},
+    {"text": "Какое ключевое слово объявляет функцию?",
+     "options": ["func", "def", "function", "lambda"], "answer": 1},
+    {"text": "Какое исключение возникает при делении на ноль?",
+     "options": ["ValueError", "TypeError", "ZeroDivisionError", "KeyError"], "answer": 2},
+    {"text": "Какой модуль стандартной библиотеки нужен для модульных тестов?",
+     "options": ["unittest", "random", "math", "sys"], "answer": 0},
+]
+
+
+def validate_question(question):
+    if not isinstance(question, dict):
+        raise ValueError("Вопрос должен быть словарём")
+    text = question.get("text")
+    options = question.get("options")
+    answer = question.get("answer")
+    if not isinstance(text, str) or not text.strip():
+        raise ValueError("Текст вопроса не может быть пустым")
+    if not isinstance(options, list) or len(options) < 2:
+        raise ValueError("Нужно минимум два варианта ответа")
+    if any(not isinstance(o, str) or not o.strip() for o in options):
+        raise ValueError("Варианты ответа не могут быть пустыми")
+    if len({o.strip().lower() for o in options}) != len(options):
+        raise ValueError("Варианты ответа не должны повторяться")
+    if isinstance(answer, bool) or not isinstance(answer, int) or not 0 <= answer < len(options):
+        raise ValueError("Номер правильного ответа вне диапазона")
+    return True
+
+
+def add_question(questions, text, options, answer):
+    candidate = {"text": text, "options": options, "answer": answer}
+    validate_question(candidate)
+    question = {"text": text.strip(), "options": [o.strip() for o in options], "answer": answer}
+    if any(q["text"].lower() == question["text"].lower() for q in questions):
+        raise ValueError("Такой вопрос уже есть")
+    questions.append(question)
+    return question
+
+
+def parse_choice(raw, count):
+    try:
+        number = int(str(raw).strip())
+    except ValueError:
+        raise ValueError("Введите номер варианта цифрой")
+    if not 1 <= number <= count:
+        raise ValueError(f"Номер должен быть от 1 до {count}")
+    return number - 1
+
+
+def check_answer(question, choice):
+    return choice == question["answer"]
+
+
+def evaluate(questions, answers):
+    if not questions:
+        raise ValueError("Нет вопросов для тестирования")
+    if len(answers) != len(questions):
+        raise ValueError("Количество ответов не совпадает с количеством вопросов")
+    details = []
+    correct = 0
+    for question, choice in zip(questions, answers):
+        is_right = choice is not None and check_answer(question, choice)
+        correct += is_right
+        details.append({"text": question["text"], "choice": choice,
+                        "right_text": question["options"][question["answer"]], "correct": is_right})
+    total = len(questions)
+    return {"total": total, "correct": correct, "score": round(correct / total * 100, 1), "details": details}
+
+
+def build_report(result, questions):
+    lines = ["=== Отчёт о тестировании ===",
+             f"Правильных ответов: {result['correct']} из {result['total']}",
+             f"Итоговый балл: {result['score']}%", ""]
+    for number, (item, question) in enumerate(zip(result["details"], questions), start=1):
+        if item["choice"] is None:
+            answer_text = "нет ответа"
+        else:
+            answer_text = question["options"][item["choice"]]
+        mark = "верно" if item["correct"] else f"неверно (правильно: {item['right_text']})"
+        lines.append(f"{number}. {item['text']}\n   Ваш ответ: {answer_text} — {mark}")
+    return "\n".join(lines)
+
+
+def save_questions(path, questions):
+    for question in questions:
+        validate_question(question)
+    with open(path, "w", encoding="utf-8") as file:
+        json.dump(questions, file, ensure_ascii=False, indent=2)
+
+
+def load_questions(path):
+    if not os.path.exists(path):
+        return deepcopy(DEFAULT_QUESTIONS)
+    try:
+        with open(path, encoding="utf-8") as file:
+            data = json.load(file)
+    except json.JSONDecodeError:
+        raise ValueError("Файл вопросов повреждён")
+    if not isinstance(data, list):
+        raise ValueError("Файл вопросов должен содержать список")
+    for question in data:
+        validate_question(question)
+    return data
+  import os
+
+from logic import (DEFAULT_QUESTIONS, add_question, build_report, evaluate,
+                   load_questions, parse_choice, save_questions)
+
+BASE = os.path.dirname(os.path.abspath(__file__))
+QUESTIONS_FILE = os.path.join(BASE, "questions.json")
+REPORT_FILE = os.path.join(BASE, "report.txt")
+
+MENU = """
+=== Тренажёр тестирования ===
+1. Пройти тест
+2. Добавить вопрос
+3. Сколько вопросов в базе
+0. Выход"""
+
+
+def take_test(questions):
+    answers = []
+    for number, question in enumerate(questions, start=1):
+        print(f"\nВопрос {number}. {question['text']}")
+        for index, option in enumerate(question["options"], start=1):
+            print(f"  {index}) {option}")
+        while True:
+            try:
+                answers.append(parse_choice(input("Ваш ответ: "), len(question["options"])))
+                break
+            except ValueError as error:
+                print(f"Ошибка: {error}")
+    result = evaluate(questions, answers)
+    report = build_report(result, questions)
+    print("\n" + report)
+    with open(REPORT_FILE, "w", encoding="utf-8") as file:
+        file.write(report)
+    print(f"\nОтчёт сохранён: {REPORT_FILE}")
+
+
+def ask_new_question(questions):
+    text = input("Текст вопроса: ")
+    options = []
+    print("Введите варианты ответа (пустая строка — закончить):")
+    while True:
+        option = input(f"  Вариант {len(options) + 1}: ")
+        if not option.strip():
+            break
+        options.append(option)
+    right = parse_choice(input("Номер правильного варианта: "), len(options)) if options else 0
+    add_question(questions, text, options, right)
+    save_questions(QUESTIONS_FILE, questions)
+    print("Вопрос добавлен и сохранён")
+
+
+def main():
+    try:
+        questions = load_questions(QUESTIONS_FILE)
+    except ValueError as error:
+        print(f"Не удалось загрузить вопросы: {error}. Используется набор по умолчанию.")
+        questions = list(DEFAULT_QUESTIONS)
+    while True:
+        print(MENU)
+        choice = input("Выбор: ").strip()
+        try:
+            if choice == "1":
+                take_test(questions)
+            elif choice == "2":
+                ask_new_question(questions)
+            elif choice == "3":
+                print(f"Вопросов в базе: {len(questions)}")
+            elif choice == "0":
+                print("До свидания!")
+                break
+            else:
+                print("Выберите пункт из меню")
+        except ValueError as error:
+            print(f"Ошибка: {error}")
+
+
+if __name__ == "__main__":
+    main()
